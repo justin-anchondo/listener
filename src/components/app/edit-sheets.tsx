@@ -105,6 +105,8 @@ export function ClientEditSheet({
 
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
 
+          {open && <PortalSection clientId={client.id} />}
+
           <div className="border-t pt-3">
             {!showDelete ? (
               <button type="button" onClick={() => setShowDelete(true)} className="min-h-11 text-[15px] text-destructive">Delete client…</button>
@@ -131,6 +133,78 @@ export function ClientEditSheet({
         </div>
       </DrawerContent>
     </Drawer>
+  );
+}
+
+type PortalLink = { configured: boolean; slug: string | null };
+
+/** Client portal link (SPEC 6.7): which portal client may read this client's meeting times and summaries. */
+function PortalSection({ clientId }: { clientId: string }) {
+  const [link, setLink] = useState<PortalLink | null>(null);
+  const [slug, setSlug] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void fetch(`/api/clients/${clientId}/portal`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((l: PortalLink | null) => {
+        if (!live || !l) return;
+        setLink(l);
+        setSlug(l.slug ?? "");
+      })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [clientId]);
+
+  async function save(next: string | null) {
+    setBusy(true);
+    setFailure(null);
+    const res = await sendJson(`/api/clients/${clientId}/portal`, "PUT", { slug: next });
+    setBusy(false);
+    if (!res.ok) {
+      return setFailure(
+        res.status === 400 ? "Use 3 to 60 lowercase letters, numbers, or dashes."
+          : res.status === 409 ? "Another client is already linked to that portal client."
+            : "Couldn't save the portal link.",
+      );
+    }
+    const l = (await res.json()) as PortalLink;
+    setLink(l);
+    setSlug(l.slug ?? "");
+  }
+
+  if (!link) return null;
+  const typed = slug.trim().toLowerCase();
+  return (
+    <section className="flex flex-col gap-2 border-t pt-4" aria-label="Client portal">
+      <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Client portal</h3>
+      <form
+        className="flex flex-col gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(typed || null);
+        }}
+      >
+        <label className="flex flex-col gap-1.5">
+          <span className={label}>Portal client link name</span>
+          <div className="flex gap-2">
+            <input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="e.g. coulson-aviation" autoComplete="off" autoCapitalize="none" spellCheck={false} className={field} />
+            <button type="submit" disabled={busy || typed === (link.slug ?? "")} className="min-h-11 shrink-0 rounded-xl border px-4 text-[15px] disabled:opacity-40">
+              {typed ? "Link" : "Unlink"}
+            </button>
+          </div>
+        </label>
+      </form>
+      <p className="text-[12px] text-muted-foreground">
+        {link.slug
+          ? "Linked. The portal reads this client's meeting times, titles, and summaries for hours and weekly reports. Never transcripts, quotes, feedback, or action items."
+          : "Link to let your client portal read this client's meeting times and summaries. Nothing is sent until you do."}
+      </p>
+      {!link.configured && <p className="text-[12px] text-muted-foreground">The server also needs LISTENER_PORTAL_SECRET before the portal can read anything.</p>}
+      {failure && <p className="text-sm text-destructive" role="alert">{failure}</p>}
+    </section>
   );
 }
 

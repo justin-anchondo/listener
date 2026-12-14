@@ -1,6 +1,6 @@
 # Build Plan
 
-Companion to SPEC.md. Revised 2026-10-30.
+Companion to SPEC.md. Revised 2026-12-14.
 
 ## 1. Architecture
 
@@ -77,6 +77,8 @@ Encrypted columns end in `_enc` and hold `nonce || ciphertext || tag`, base64.
 | brief_amendments | id, client_id, project_id, meeting_id, source (meeting or owner), text_enc, created_at, dismissed_at. The app role can insert and change only dismissed_at | Until deleted |
 | passkeys | id, public_key, counter, transports, created_at, last_used_at | Until removed |
 | audit_log | id, at, event, client_id, object_id, count | 365 days (config) |
+
+Client portal (SPEC 6.7, migration `0010_portal`): `clients.portal_slug_enc` (encrypted).
 
 Indexes on `(client_id, ...)` for every table and on `transcript_segments.expires_at`.
 
@@ -158,13 +160,23 @@ Status: built 2026-11-04. Awaiting deployment (migration `0005_live_suggestions`
 
 Done when: a test proves a recall prompt for client A contains no data from client B, trigger detection has unit tests, and live suggestions appear within `assist.live_max_latency_ms` of a trigger in a manual test.
 
+### Phase 4b: Client portal link (SPEC 6.7)
+
+Status: built 2026-12-14, at the owner's request. Needs migration `0010_portal` and `LISTENER_PORTAL_SECRET` on Vercel (the same secret as the portal's).
+
+- `src/lib/policy/portal.ts`: what the portal may read, request signature check, slug and range checks. Unit tested.
+- `GET /api/portal/feed`: signed, read only, one linked client's ended meetings in a date range.
+- Client details: link to a portal client, or unlink.
+
+Done when: tests prove transcript, quotes, feedback, stats, and action items never appear in a response, unsigned or stale requests are refused, unlinked clients return nothing, and reads are audited with counts only.
+
 ### Phase 5: Reminders and workflows
 
 Not started until SPEC section 8 is expanded into a full section.
 
 ## 6. Hosting Notes
 
-- Vercel project with environment variables: `DEEPGRAM_API_KEY`, `LISTENER_ACCESS_CODE`, `LISTENER_MASTER_KEY`, `DATABASE_URL` (as `listener_app`), `CRON_SECRET`, and optionally `LISTENER_ORIGIN`. No database service key is used anywhere.
+- Vercel project with environment variables: `DEEPGRAM_API_KEY`, `LISTENER_ACCESS_CODE`, `LISTENER_MASTER_KEY`, `DATABASE_URL` (as `listener_app`), `CRON_SECRET`, and optionally `LISTENER_ORIGIN` and `LISTENER_PORTAL_SECRET` (SPEC 6.7). No database service key is used anywhere.
 - Supabase backups: record the plan's backup retention here once the project is created. Effective transcript life is the transcript retention plus this period. Backups hold wrapped data keys, so a deleted client's data stays recoverable from a backup (with the master key) until that backup expires.
 - Database and functions in the same region: Supabase runs in us-west-2 (Oregon), and vercel.json pins functions to pdx1 (Portland) so each query is a short hop. Connect through the transaction pooler as `listener_app`. Apply `db/migrations` with the SQL editor or `npm run db:migrate`.
 - Confirm before production: Deepgram retention terms with `mip_opt_out=true` (opting out removes Deepgram's model improvement discount), Anthropic API data retention terms, and Supabase and Vercel data processing terms.
