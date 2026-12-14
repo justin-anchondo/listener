@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { briefTerms, detectTrigger, shouldCheck } from "@/lib/assist/triggers";
+import { UNPROMPTED, briefTerms, detectTrigger, lullDue, shouldCheck, withinBudget } from "@/lib/assist/triggers";
 
 const ctx = { ownerNames: ["Justin"], terms: ["budget", "migration", "pain points"] };
 
@@ -8,6 +8,12 @@ describe("detectTrigger", () => {
     expect(detectTrigger("Justin, when can we see the designs?", ctx)).toBe("question");
     expect(detectTrigger("Okay. Can you send the deck over?", ctx)).toBe("question");
     expect(detectTrigger("What did your team think of it?", ctx)).toBe("question");
+  });
+
+  it("fires on questions about shared history even without 'you'", () => {
+    expect(detectTrigger("What did we agree on pricing?", { ...ctx, terms: [] })).toBe("question");
+    expect(detectTrigger("Remind me, what was the number last time?", { ...ctx, terms: [] })).toBe("question");
+    expect(detectTrigger("Where did our budget land?", { ...ctx, terms: [] })).toBe("question");
   });
 
   it("does not treat rhetorical or third party questions as questions to the owner", () => {
@@ -69,5 +75,46 @@ describe("shouldCheck", () => {
     expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 1 }, 9_000, "question", limits)).toBe(false);
     expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 1 }, 10_000, "commitment", limits)).toBe(true);
     expect(shouldCheck({ inFlight: true, lastAt: 0, newLines: 1 }, 99_000, "question", limits)).toBe(false);
+  });
+});
+
+describe("question gap", () => {
+  const limits = { intervalMs: 180_000, minGapMs: 30_000, questionGapMs: 10_000 };
+  it("lets a question in after the shorter question gap, other triggers still wait", () => {
+    expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 1 }, 10_000, "question", limits)).toBe(true);
+    expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 1 }, 10_000, "commitment", limits)).toBe(false);
+    expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 1 }, 9_000, "question", limits)).toBe(false);
+  });
+  it("runs a lull with no new lines, after the minimum gap", () => {
+    expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 0 }, 30_000, "lull", limits)).toBe(true);
+    expect(shouldCheck({ inFlight: false, lastAt: 0, newLines: 0 }, 20_000, "lull", limits)).toBe(false);
+    expect(shouldCheck({ inFlight: true, lastAt: null, newLines: 0 }, 99_000, "lull", limits)).toBe(false);
+  });
+});
+
+describe("lullDue", () => {
+  const limits = { lullMs: 15_000, minLines: 4 };
+  it("fires after a quiet stretch that follows real talk", () => {
+    expect(lullDue({ lastLineAt: 0, linesSinceLull: 4 }, 15_000, limits)).toBe(true);
+    expect(lullDue({ lastLineAt: 0, linesSinceLull: 4 }, 14_999, limits)).toBe(false);
+  });
+  it("does not fire before anyone talks or again in the same lull", () => {
+    expect(lullDue({ lastLineAt: null, linesSinceLull: 0 }, 99_000, limits)).toBe(false);
+    expect(lullDue({ lastLineAt: 0, linesSinceLull: 0 }, 99_000, limits)).toBe(false);
+    expect(lullDue({ lastLineAt: 0, linesSinceLull: 3 }, 99_000, limits)).toBe(false);
+  });
+});
+
+describe("withinBudget", () => {
+  const limits = { max: 2, windowMs: 600_000 };
+  it("rations unprompted tips over a rolling window", () => {
+    expect(withinBudget([], 0, limits)).toBe(true);
+    expect(withinBudget([0], 1_000, limits)).toBe(true);
+    expect(withinBudget([0, 1_000], 2_000, limits)).toBe(false);
+    expect(withinBudget([0, 1_000], 600_000, limits)).toBe(true);
+    expect(withinBudget([], 0, { max: 0, windowMs: 1 })).toBe(false);
+  });
+  it("only rations interval, commitment, and brief topic checks", () => {
+    expect([...UNPROMPTED].sort()).toEqual(["brief_topic", "commitment", "interval"]);
   });
 });

@@ -66,7 +66,7 @@ models:                             # BUILD_PLAN 1
   post: claude-opus-5-5             # summary, action items, feedback
 
 assist:                             # SPEC 4
-  live_interval_seconds: 90         # regular check while live tips are on (triggers can come sooner)
+  live_interval_seconds: 180        # regular check while live tips are on (triggers can come sooner)
   live_max_suggestions: 1          # cards per check
   live_max_latency_ms: 4000
   live_transcript_window_minutes: 10
@@ -86,7 +86,13 @@ assist:                             # SPEC 4
   live_max_tokens: 1200
   live_request_timeout_seconds: 12
   live_min_gap_seconds: 30          # a trigger can't start a new check sooner than this after the last
-  live_recent_summaries: 3          # earlier meetings on the project the live assistant reads
+  live_recent_summaries: 6          # earlier meetings on the project the live assistant reads
+  live_other_summaries: 4           # latest meetings on the same client's other projects it reads
+  live_question_gap_seconds: 10     # a question can start a check this soon after the last (history answers)
+  live_lull_seconds: 15             # no new line for this long counts as a lull: suggest a question to ask
+  live_lull_min_lines: 4            # lines of talk needed since the last lull before another lull counts
+  live_unprompted_max: 2            # unprompted tips (interval, commitment, brief topic) per window
+  live_unprompted_window_minutes: 10
   live_open_items: 20               # open action items on the project it reads
   live_card_chars: 280              # longest card text
   live_max_window_chars: 40000      # cap on transcript text the phone sends per check

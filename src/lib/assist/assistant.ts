@@ -1,9 +1,9 @@
 import { learnedPreferences } from "@/lib/assist/preferences";
 import { type FastGenerate, fastWithClaude } from "@/lib/assist/claude";
-import { LIVE_SYSTEM, LiveOutput, cleanCards, liveContextBlock, liveUserMessage } from "@/lib/assist/live";
+import { LIVE_SYSTEM, LiveOutput, cardsForReason, cleanCards, liveContextBlock, liveUserMessage } from "@/lib/assist/live";
 import { RECALL_SYSTEM, RecallOutput, type RecallAnswer, cleanRecall, recallMaterial } from "@/lib/assist/recall";
 import { speakerLabel } from "@/lib/assist/stats";
-import { type TriggerKind, briefTerms } from "@/lib/assist/triggers";
+import { type CheckReason, briefTerms } from "@/lib/assist/triggers";
 import type { Config } from "@/lib/config";
 import { type Suggestion, loadLiveContext, loadRecallContext, saveSuggestions } from "@/lib/db/live";
 import { defaultTypeName, getMeetingType } from "@/lib/db/meetingTypes";
@@ -22,13 +22,14 @@ function liveLimits(config: Config) {
   return {
     amendments: config.assist.brief_amendments_in_prompt,
     recentSummaries: config.assist.live_recent_summaries,
+    otherSummaries: config.assist.live_other_summaries,
     openItems: config.assist.live_open_items,
   };
 }
 
 /** Words the phone listens for to trigger an early check (brief open questions and the type's watch list). */
 export async function liveTerms(config: Config, clientId: string, meetingId: string): Promise<string[]> {
-  const ctx = await loadLiveContext(clientId, meetingId, { ...liveLimits(config), recentSummaries: 0, openItems: 0 });
+  const ctx = await loadLiveContext(clientId, meetingId, { ...liveLimits(config), recentSummaries: 0, otherSummaries: 0, openItems: 0 });
   const type = await typeInfo(config, ctx.template);
   return briefTerms([ctx.brief ?? "", ...ctx.amendments.map((a) => a.text)].join("\n"), type.watchFor);
 }
@@ -38,7 +39,7 @@ export async function runLiveCheck(
   clientId: string,
   meetingId: string,
   window: LiveLine[],
-  reason: "interval" | TriggerKind,
+  reason: CheckReason,
   generate: FastGenerate = fastWithClaude,
 ): Promise<{ cards: Suggestion[]; cacheRead: number }> {
   if (window.length === 0) return { cards: [], cacheRead: 0 };
@@ -57,7 +58,7 @@ export async function runLiveCheck(
     effort: config.assist.live_effort,
     thinking: "off",
   });
-  const fresh = cleanCards(output, lines, ctx.earlier, { maxCards, maxChars: config.assist.live_card_chars });
+  const fresh = cleanCards({ cards: cardsForReason(output.cards, reason) }, lines, ctx.earlier, { maxCards, maxChars: config.assist.live_card_chars });
   const cards = await saveSuggestions(clientId, meetingId, fresh, config.retention.unpinned_suggestion_days);
   return { cards, cacheRead };
 }

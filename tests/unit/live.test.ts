@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanCards, liveContextBlock, liveUserMessage } from "@/lib/assist/live";
+import { cardsForReason, cleanCards, liveContextBlock, liveUserMessage } from "@/lib/assist/live";
 import { cleanRecall, recallMaterial } from "@/lib/assist/recall";
 import type { LiveContext, RecallContext } from "@/lib/db/live";
 
@@ -10,7 +10,11 @@ const ctx: LiveContext = {
   amendments: [{ date: new Date("2026-10-01T00:00:00Z"), text: "Budget capped at $40k." }],
   template: "general",
   openItems: [{ title: "Send proposal", owner: "Me", dueDate: "2026-11-06", status: "open" }],
-  recentMeetings: [{ meetingId: "m1", projectName: "Website", date: new Date("2026-10-20T00:00:00Z"), title: "Kickoff", summary: "Agreed scope.", decisions: ["Use Next.js"] }],
+  recentMeetings: [{
+    meetingId: "m1", projectName: "Website", date: new Date("2026-10-20T00:00:00Z"), title: "Kickoff", summary: "Agreed scope.", decisions: ["Use Next.js"],
+    mainPoints: ["Launch before the trade show"], keyQuotes: ['Dana: "We can spend up to $40k"'],
+  }],
+  otherMeetings: [{ meetingId: "m2", projectName: "Mobile app", date: new Date("2026-09-02T00:00:00Z"), title: "App review", summary: "Paused the app.", decisions: [] }],
   earlier: [{ kind: "reminder", text: "You promised the proposal by Friday." }],
 };
 
@@ -33,8 +37,32 @@ describe("live prompt", () => {
     const u = liveUserMessage(lines, ctx.earlier, "question", 3);
     expect(u).toContain("[L0] [00:01] Speaker 1: What's the budget again?");
     expect(u).toContain("You promised the proposal by Friday.");
-    expect(u).toContain("asked the owner a question");
+    expect(u).toContain("asked a question");
+    expect(u).toContain("client history");
     expect(u).toContain("at most 3 cards");
+  });
+});
+
+describe("live prompt history", () => {
+  it("includes points, quotes, and the client's other projects with dates", () => {
+    const a = liveContextBlock(ctx, "General", [], ["Justin"]);
+    expect(a).toContain("Points: Launch before the trade show");
+    expect(a).toContain('Quotes: Dana: "We can spend up to $40k"');
+    expect(a).toContain("<other_projects_with_this_client>");
+    expect(a).toContain("## 2026-09-02: App review [Mobile app]");
+  });
+
+  it("asks for exactly one question on a lull and a dated history answer on a question", () => {
+    expect(liveUserMessage(lines, [], "lull", 1)).toContain("exactly one question card");
+    expect(liveUserMessage(lines, [], "question", 1)).toContain("with the date it came from");
+  });
+});
+
+describe("cardsForReason", () => {
+  const cards = [{ kind: "reminder" as const }, { kind: "question" as const }, { kind: "talking_point" as const }];
+  it("keeps only questions on a lull and everything otherwise", () => {
+    expect(cardsForReason(cards, "lull")).toEqual([{ kind: "question" }]);
+    expect(cardsForReason(cards, "question")).toEqual(cards);
   });
 });
 
