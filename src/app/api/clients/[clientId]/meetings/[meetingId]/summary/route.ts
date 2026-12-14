@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { AssistError } from "@/lib/assist/claude";
 import { cleanEditedSummary } from "@/lib/assist/edit";
 import { NothingToSummarizeError, isTimeZone, summarizeMeeting } from "@/lib/assist/post";
@@ -7,6 +8,7 @@ import { saveEditedSummary } from "@/lib/db/summaries";
 import { handle, json, readJson } from "@/lib/http";
 import { logError, logInfo } from "@/lib/log";
 import { LimitError } from "@/lib/policy/limits";
+import { autoSendMeeting } from "@/lib/portal/share";
 import { routeIds } from "@/lib/routeIds";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +32,8 @@ export async function POST(request: Request, ctx: Ctx) {
     try {
       const r = await summarizeMeeting(loadConfig(), clientId, meetingId, timeZone);
       logInfo("summary.generated", { meetingId, count: r.actionItems, ms: Date.now() - started });
+      // SPEC 6.7: linked clients with automatic sending on get the meeting in the portal's backstage.
+      after(() => autoSendMeeting(loadConfig(), clientId, meetingId));
       return json(r, 201);
     } catch (err) {
       if (err instanceof NothingToSummarizeError) return json({ error: "empty" }, 409);

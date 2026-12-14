@@ -48,6 +48,17 @@ Then redeploy. Passkeys belong to one web address, so always use the stable one.
 2. Then run `db/migrations/0004_logos_types_recent.sql` the same way (client logos, editable meeting types, recent meetings list), then `db/migrations/0005_live_suggestions.sql` (live tips), then `db/migrations/0006_live_follow.sql` (desktop live view), then `db/migrations/0007_device_pairing.sql` (computer sign in from the phone), then `db/migrations/0008_learning.sql` (tasks and tips learn from what you delete and keep), and then `db/migrations/0009_connector.sql` (read-only Claude connector).
 3. In Vercel, add `ANTHROPIC_API_KEY` (Secret) with an API key from console.anthropic.com, then redeploy.
 
+### 3c. Client portal bridge (optional)
+
+Sends meeting hours and the summaries you pick to your client portal (SPEC 6.7). Off until you link a client.
+
+1. Run `db/migrations/0010_portal.sql` in the SQL Editor.
+2. Generate a secret with `openssl rand -hex 32`. In Vercel add `LISTENER_PORTAL_SECRET` (Secret) with it, and `PORTAL_INGEST_URL` = `https://justins-work.netlify.app/api/portal/ingest`. Put the same secret in the portal's Netlify settings. Redeploy both.
+3. Open a client, tap its name for **Client details**, enter the portal link name (e.g. `coulson-aviation`) and tap **Link**. Turn on **Send each meeting automatically** if you want every meeting's hours in the portal, and tap **Send past meetings** once to backfill.
+4. On a meeting, **Send to portal** picks the summary, decisions, and action items to share, and whether the client sees them.
+
+Transcripts, quotes, feedback, speaker names, and briefs are never sent.
+
 ### 4. First sign in
 
 Open the stable address on the iPhone, enter the access code once, and approve Face ID. After that it's Face ID only. The access code can't add another passkey once one exists.

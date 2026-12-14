@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { type ItemPatch, ItemRow, ItemSheet, type SheetItem, useUndoDelete } from "@/components/app/items";
 import { MergeSheet } from "@/components/app/merge-sheet";
+import { PortalShareSheet } from "@/components/app/portal-share";
 import { PageHeader } from "@/components/app/page-header";
 import { useWideScreen } from "@/lib/client/media";
 import { isMyTask } from "@/lib/owner";
@@ -52,6 +53,7 @@ type Data = {
   summary: Summary | null;
   items: Item[];
   briefUpdates: { id: string; text: string; dismissed: boolean }[];
+  portal?: { linked: boolean; auto: boolean; sentAt: string | null };
 };
 
 type Tab = "summary" | "actions" | "feedback" | "transcript";
@@ -112,6 +114,7 @@ export default function MeetingView({ clientId, meetingId, allowedTags, ownerNam
   const [openItem, setOpenItem] = useState<Item | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   const load = useCallback(async () => {
     const res = await cachedFetch(base);
@@ -365,7 +368,11 @@ export default function MeetingView({ clientId, meetingId, allowedTags, ownerNam
                   {generating ? "Summarizing…" : confirmRegen ? "Tap again to regenerate" : "Regenerate"}
                 </button>
               )}
+              {data.portal?.linked && data.meeting.endedAt && (
+                <button type="button" className="min-h-11 text-link" onClick={() => setSharing(true)}>Send to portal</button>
+              )}
               <span className="w-full text-xs text-muted-foreground">
+                {data.portal?.sentAt && <>Sent to portal {fmtDateTime(data.portal.sentAt)} · </>}
                 Version {summary.version} · {summary.source === "edit" ? "edited by you" : "generated"} · {fmtDateTime(summary.createdAt)}
                 {confirmRegen && " · completed and edited action items are kept"}
               </span>
@@ -445,6 +452,17 @@ export default function MeetingView({ clientId, meetingId, allowedTags, ownerNam
       </div>
 
       {undoDelete.toast}
+      {data.portal?.linked && (
+        <PortalShareSheet
+          open={sharing}
+          onClose={() => setSharing(false)}
+          onSent={() => void load()}
+          url={`${base}/portal`}
+          hasSummary={!!summary}
+          decisions={summary?.content.decisions ?? []}
+          items={data.items.map((i) => ({ id: i.id, title: i.title }))}
+        />
+      )}
       <ItemSheet
         item={sheetItem}
         onClose={() => setOpenItem(null)}

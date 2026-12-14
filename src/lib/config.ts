@@ -114,6 +114,12 @@ const configSchema = z.object({
     max_meetings_per_list: z.number().int().positive(),
     filler_words: z.array(z.string()),
   }),
+  portal: z.object({
+    enabled: z.boolean(),
+    request_timeout_seconds: z.number().positive().max(60),
+    items_per_request: z.number().int().min(1).max(100),
+    max_past_meetings: z.number().int().positive(),
+  }),
   owner: z.object({ names: z.array(z.string()) }),
   tags: z.array(z.string()),
   templates: z.record(z.string(), z.object({ watch_for: z.array(z.string()) })),
