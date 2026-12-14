@@ -47,6 +47,9 @@ capture:                            # SPEC 3
   silence_snooze_seconds: 120       # after "Keep going", don't ask again for this long
   reconnect_max_attempts: 5
   reconnect_backoff_ms: [500, 1000, 2000, 4000, 8000]
+  auto_resume_max_attempts: 8       # after a stall (e.g. a phone call), try to restart the mic on its own this many times
+  auto_resume_backoff_ms: [1000, 2000, 4000, 8000, 15000]
+  auto_resume_timeout_ms: 5000      # give up on one restart attempt after this long
 
 stt:                                # BUILD_PLAN 1
   vendor: deepgram

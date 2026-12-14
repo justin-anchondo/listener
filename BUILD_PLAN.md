@@ -170,6 +170,16 @@ Status: built 2026-12-14, at the owner's request. Needs migration `0010_portal` 
 
 Done when: tests prove transcript, quotes, feedback, stats, and action items never appear in a response, unsigned or stale requests are refused, unlinked clients return nothing, and reads are audited with counts only.
 
+### Phase 4c: Computer microphone mode (SPEC 3.6)
+
+Status: specified 2026-12-14, at the owner's request. Not built.
+
+- A "Record from this computer" path on desktop browsers, reusing the phone's capture session, token route, uploader, and live assist. Desktop no longer always redirects to the follow view.
+- Echo cancellation forced off in this mode; a pre start note that headphones mean only the owner is heard.
+- Clear handling of blocked microphone permission on managed computers.
+
+Done when: a desktop browser records a meeting end to end with the same storage and scoping tests passing, a test proves the computer path requests microphone only (no screen or tab capture), and a manual test on a speaker call shows both sides transcribed.
+
 ### Phase 5: Reminders and workflows
 
 Not started until SPEC section 8 is expanded into a full section.

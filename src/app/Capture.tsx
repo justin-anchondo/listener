@@ -326,7 +326,9 @@ export default function Capture({ settings }: { settings: CaptureSettings }) {
         <div className="flex flex-col gap-2 px-5 pt-2">
           {status === "stalled" && (
             <Banner action={<button type="button" onClick={resume} className="min-h-9 rounded-lg bg-destructive px-3 font-semibold text-white">Resume</button>}>
-              No audio for {settings.capture.stall_alert_seconds}s. iOS may have paused the mic.
+              {detail === "auto"
+                ? "The mic paused (a phone call or another app may have taken it). Trying to resume on its own…"
+                : `No audio for ${settings.capture.stall_alert_seconds}s. iOS may have paused the mic. Tap Resume.`}
             </Banner>
           )}
           {status === "error" && (

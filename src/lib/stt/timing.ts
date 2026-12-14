@@ -21,3 +21,17 @@ export function median(values: number[]): number | null {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
+
+export type AutoResumeStep = "skip" | "wait_visible" | "try" | "give_up";
+
+/**
+ * What to do on an automatic resume tick after the mic stalls (for example
+ * after a phone call takes the audio). Attempts only count while the page is
+ * visible, because iOS can't hand the mic back to a hidden page.
+ */
+export function autoResumeStep(s: { stalled: boolean; stopping: boolean; visible: boolean; attempt: number; maxAttempts: number }): AutoResumeStep {
+  if (!s.stalled || s.stopping) return "skip";
+  if (s.attempt >= s.maxAttempts) return "give_up";
+  if (!s.visible) return "wait_visible";
+  return "try";
+}

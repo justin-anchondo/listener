@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isStalled, median, reconnectDelayMs, transcriptLagMs } from "@/lib/stt/timing";
+import { autoResumeStep, isStalled, median, reconnectDelayMs, transcriptLagMs } from "@/lib/stt/timing";
 
 describe("timing", () => {
   it("measures transcript lag behind sent audio", () => {
@@ -24,5 +24,29 @@ describe("timing", () => {
     expect(median([])).toBeNull();
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 3, 2])).toBe(3);
+  });
+
+  describe("auto resume after a stall", () => {
+    const base = { stalled: true, stopping: false, visible: true, attempt: 0, maxAttempts: 3 };
+
+    it("tries while stalled, visible, and under the attempt limit", () => {
+      expect(autoResumeStep(base)).toBe("try");
+      expect(autoResumeStep({ ...base, attempt: 2 })).toBe("try");
+    });
+
+    it("does nothing when not stalled or when stopping", () => {
+      expect(autoResumeStep({ ...base, stalled: false })).toBe("skip");
+      expect(autoResumeStep({ ...base, stopping: true })).toBe("skip");
+    });
+
+    it("waits for the page to be visible without spending an attempt", () => {
+      expect(autoResumeStep({ ...base, visible: false })).toBe("wait_visible");
+    });
+
+    it("hands over to the Resume button once attempts are used up", () => {
+      expect(autoResumeStep({ ...base, attempt: 3 })).toBe("give_up");
+      expect(autoResumeStep({ ...base, maxAttempts: 0 })).toBe("give_up");
+      expect(autoResumeStep({ ...base, attempt: 3, visible: false })).toBe("give_up");
+    });
   });
 });
