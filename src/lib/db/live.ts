@@ -44,6 +44,9 @@ export type PastMeeting = {
   title: string;
   summary: string;
   decisions: string[];
+  /** Live context only: what was said worth remembering. */
+  mainPoints?: string[];
+  keyQuotes?: string[];
 };
 
 export type LiveContext = {
@@ -54,11 +57,13 @@ export type LiveContext = {
   template: string;
   openItems: ItemLine[];
   recentMeetings: PastMeeting[];
+  /** Latest meetings on this client's other projects: same client, so still in scope (CLAUDE.md rule 3). */
+  otherMeetings: PastMeeting[];
   /** Cards already shown in this meeting, so the model doesn't repeat them. */
   earlier: { kind: SuggestionKind; text: string }[];
 };
 
-type SummaryJson = { title?: string; summary?: string; decisions?: string[] };
+type SummaryJson = { title?: string; summary?: string; decisions?: string[]; main_points?: string[]; key_quotes?: { quote: string; speaker: string }[] };
 
 async function decryptNames(tx: Tx, dek: Buffer, clientId: string) {
   const projects = await tx<{ id: string; name_enc: string; brief_enc: string | null; status: string }[]>`
@@ -71,18 +76,24 @@ async function decryptNames(tx: Tx, dek: Buffer, clientId: string) {
 }
 
 /** Latest summary per meeting, newest meetings first. */
-async function recentSummaries(tx: Tx, dek: Buffer, clientId: string, limit: number, projectId: string | null, excludeMeeting: string | null) {
+async function recentSummaries(
+  tx: Tx, dek: Buffer, clientId: string, limit: number, projectId: string | null, excludeMeeting: string | null, otherProjects = false,
+) {
+  if (limit <= 0) return [];
   const rows = await tx<{ id: string; meeting_id: string; project_id: string; started_at: Date; content_enc: string }[]>`
     select s.id, s.meeting_id, m.project_id, m.started_at, s.content_enc
     from (select distinct on (meeting_id) id, meeting_id, content_enc from summaries order by meeting_id, version desc) s
     join meetings m on m.id = s.meeting_id
-    where (${projectId}::uuid is null or m.project_id = ${projectId}::uuid)
+    where (${projectId}::uuid is null or (m.project_id = ${projectId}::uuid) <> ${otherProjects})
       and (${excludeMeeting}::uuid is null or m.id <> ${excludeMeeting}::uuid)
     order by m.started_at desc
     limit ${limit}`;
   return rows.map((r) => {
     const c = JSON.parse(decryptField(dek, { clientId, column: SUMMARY, rowId: r.id }, r.content_enc)) as SummaryJson;
-    return { meetingId: r.meeting_id, projectId: r.project_id, date: r.started_at, title: c.title ?? "", summary: c.summary ?? "", decisions: c.decisions ?? [] };
+    return {
+      meetingId: r.meeting_id, projectId: r.project_id, date: r.started_at, title: c.title ?? "", summary: c.summary ?? "", decisions: c.decisions ?? [],
+      mainPoints: c.main_points ?? [], keyQuotes: (c.key_quotes ?? []).map((q) => `${q.speaker}: "${q.quote}"`),
+    };
   });
 }
 
@@ -106,7 +117,7 @@ function decryptItemLine(dek: Buffer, clientId: string, r: { id: string; title_e
 export async function loadLiveContext(
   clientId: string,
   meetingId: string,
-  limits: { amendments: number; recentSummaries: number; openItems: number },
+  limits: { amendments: number; recentSummaries: number; otherSummaries: number; openItems: number },
 ): Promise<LiveContext> {
   return withClient(clientId, async (tx, id) => {
     const [m] = await tx<{ project_id: string; template: string; client_name: string }[]>`
@@ -123,6 +134,7 @@ export async function loadLiveContext(
     const earlier = await tx<{ id: string; kind: SuggestionKind; text_enc: string }[]>`
       select id, kind, text_enc from suggestions where meeting_id = ${meetingId} order by created_at`;
     const past = await recentSummaries(tx, dek, id, limits.recentSummaries, m.project_id, meetingId);
+    const other = await recentSummaries(tx, dek, id, limits.otherSummaries, m.project_id, meetingId, true);
     return {
       clientName: decryptField(dek, { clientId: id, column: CLIENT_NAME, rowId: id }, m.client_name),
       projectName: project?.name ?? "",
@@ -131,6 +143,7 @@ export async function loadLiveContext(
       template: m.template,
       openItems: items.map((r) => decryptItemLine(dek, id, r)),
       recentMeetings: past.map((p) => ({ ...p, projectName: project?.name ?? "" })),
+      otherMeetings: other.map((p) => ({ ...p, projectName: projects.get(p.projectId)?.name ?? "" })),
       earlier: earlier.map((e) => ({ kind: e.kind, text: decryptField(dek, { clientId: id, column: SUGGESTION_TEXT, rowId: e.id }, e.text_enc) })),
     };
   });

@@ -85,6 +85,12 @@ const configSchema = z.object({
     live_request_timeout_seconds: z.number().positive(),
     live_min_gap_seconds: z.number().nonnegative(),
     live_recent_summaries: z.number().int().nonnegative(),
+    live_other_summaries: z.number().int().nonnegative(),
+    live_question_gap_seconds: z.number().positive(),
+    live_lull_seconds: z.number().positive(),
+    live_lull_min_lines: z.number().int().positive(),
+    live_unprompted_max: z.number().int().nonnegative(),
+    live_unprompted_window_minutes: z.number().positive(),
     live_open_items: z.number().int().nonnegative(),
     live_card_chars: z.number().int().positive(),
     live_max_window_chars: z.number().int().positive(),
@@ -134,7 +140,10 @@ export type Config = z.infer<typeof configSchema>;
 export type CaptureSettings = Pick<Config, "capture" | "stt"> & {
   storage: Pick<Config["storage"], "segment_flush_seconds" | "max_segments_per_post">;
   templates: { key: string; name: string }[];
-  live: { interval_seconds: number; min_gap_seconds: number; window_minutes: number; max_suggestions: number; follow_poll_seconds: number };
+  live: {
+    interval_seconds: number; min_gap_seconds: number; window_minutes: number; max_suggestions: number; follow_poll_seconds: number;
+    question_gap_seconds: number; lull_seconds: number; lull_min_lines: number; unprompted_max: number; unprompted_window_minutes: number;
+  };
   ownerNames: string[];
   onlyMyTasks: boolean;
 };
@@ -167,6 +176,11 @@ export function captureSettings(config: Config): CaptureSettings {
       window_minutes: config.assist.live_transcript_window_minutes,
       max_suggestions: config.assist.live_max_suggestions,
       follow_poll_seconds: config.assist.follow_poll_seconds,
+      question_gap_seconds: config.assist.live_question_gap_seconds,
+      lull_seconds: config.assist.live_lull_seconds,
+      lull_min_lines: config.assist.live_lull_min_lines,
+      unprompted_max: config.assist.live_unprompted_max,
+      unprompted_window_minutes: config.assist.live_unprompted_window_minutes,
     },
     ownerNames: config.owner.names,
     onlyMyTasks: config.assist.only_my_action_items,

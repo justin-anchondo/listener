@@ -86,11 +86,14 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 
 ### 4.1 Live talking points
 
-- During the meeting the live assistant reads the rolling transcript, the project brief, the template, open action items for the project, and recent summaries for the project.
-- It runs on a fixed cadence (config) and immediately when a trigger fires: a question directed at the owner, a mention of a deadline or commitment, or a topic in the project brief's open questions.
-- It produces at most a few short suggestions at a time: a talking point, a question to ask, a reminder of a prior commitment, or a flag that an agenda item has not come up yet.
+- During the meeting the live assistant reads the rolling transcript, the project brief, the template, open action items for the project, and the client's history: recent summaries for the project (with main points, decisions, and key quotes) and the latest summaries from the same client's other projects. All of it is one client's data (section 6).
+- Its main job is memory: connecting what is said now to what the client said, decided, asked for, or was promised before. A card that draws on an earlier meeting ends with that meeting's date. If the history doesn't hold an answer, it shows nothing rather than guessing.
+- It checks on a fixed cadence (config) and right away when a trigger fires: a question directed at the owner or about shared history ("what did we agree", "last time"), a mention of a deadline or commitment, a topic in the project brief's open questions, or a lull.
+- Question: the assistant looks for the answer in the client's history and, if it finds one, shows a "Remember" card with the fact and its date. A question can start a check `assist.live_question_gap_seconds` after the last one.
+- Lull: when no new line has arrived for `assist.live_lull_seconds`, after at least `assist.live_lull_min_lines` lines of talk since the last lull, it suggests one specific question to ask: an open brief question not yet covered, a follow up on an earlier meeting, or a next step. One quiet stretch asks once.
+- Fewer, better tips: unprompted cards (regular checks, commitments, brief topics) are capped at `assist.live_unprompted_max` per `assist.live_unprompted_window_minutes`; answers to questions and lull questions are not capped. Each check returns at most `assist.live_max_suggestions` cards, and most return none.
 - Suggestions appear as cards that can be dismissed or pinned. Pinned cards are kept with the summary.
-- Each check sends the recent transcript window (config `assist.live_transcript_window_minutes`) with the cached client context; triggers are detected on the phone from finalized lines, and a trigger can't start a check sooner than `assist.live_min_gap_seconds` after the last one. Only one check runs at a time. Live tips are off by default and turned on per meeting, before or during the call.
+- Each check sends the recent transcript window (config `assist.live_transcript_window_minutes`) with the cached client context; triggers and lulls are detected on the recording device from finalized lines, and other triggers can't start a check sooner than `assist.live_min_gap_seconds` after the last one. Only one check runs at a time. Live tips are off by default and turned on per meeting, before or during the call.
 
 ### 4.2 Live recall
 

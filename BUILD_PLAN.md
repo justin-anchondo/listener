@@ -157,6 +157,7 @@ Status: built 2026-11-04. Awaiting deployment (migration `0005_live_suggestions`
 - Suggestion cards with dismiss and pin.
 - Recall box: answers from the current client's data only, with citations, and "not found" when absent.
 - Prompt caching for the client context block.
+- Refined 2026-12-14 at the owner's request: client history (other projects, key quotes) in the live context, dated "Remember" answers to questions, a question to ask during lulls, and a cap on unprompted tips (SPEC 4.1).
 
 Done when: a test proves a recall prompt for client A contains no data from client B, trigger detection has unit tests, and live suggestions appear within `assist.live_max_latency_ms` of a trigger in a manual test.
 

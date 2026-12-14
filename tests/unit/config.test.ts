@@ -39,7 +39,10 @@ describe("config", () => {
     const config = parseConfig(raw);
     const s = captureSettings(config);
     expect(Object.keys(s).sort()).toEqual(["capture", "live", "onlyMyTasks", "ownerNames", "storage", "stt", "templates"]);
-    expect(Object.keys(s.live).sort()).toEqual(["follow_poll_seconds", "interval_seconds", "max_suggestions", "min_gap_seconds", "window_minutes"]);
+    expect(Object.keys(s.live).sort()).toEqual([
+      "follow_poll_seconds", "interval_seconds", "lull_min_lines", "lull_seconds", "max_suggestions", "min_gap_seconds",
+      "question_gap_seconds", "unprompted_max", "unprompted_window_minutes", "window_minutes",
+    ]);
     const sent = JSON.stringify(s);
     expect(sent).not.toContain(config.models.live);
     expect(sent).not.toContain(config.models.post);

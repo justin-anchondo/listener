@@ -2,7 +2,11 @@
 // final transcript lines arrive. A trigger asks for fresh cards right away
 // instead of waiting for the next interval.
 
-export type TriggerKind = "question" | "commitment" | "brief_topic";
+export type TriggerKind = "question" | "commitment" | "brief_topic" | "lull";
+
+/** Why a check runs. Questions and lulls are asked for; the rest arrive unprompted and are rationed. */
+export type CheckReason = "interval" | TriggerKind;
+export const UNPROMPTED: ReadonlySet<CheckReason> = new Set(["interval", "commitment", "brief_topic"]);
 
 const STOP = new Set([
   "about", "after", "again", "being", "could", "doing", "every", "first", "going", "great", "have", "into", "just",
@@ -67,10 +71,14 @@ export function briefTerms(brief: string | null, watchFor: string[], maxTerms = 
   return [...terms].slice(0, maxTerms);
 }
 
+// A question about shared history ("what did we agree", "last time") is worth a
+// look in earlier meetings even if it isn't aimed at the owner.
+const SHARED = /\b(we|we're|we've|we'd|our|us|last time|remember|agreed|decided|mentioned|discussed|said)\b/;
+
 /**
  * Checks one finalized line of speech. Returns the first trigger that fits,
  * or null. Speaker identity isn't known live, so "question to the owner" is a
- * question that names the owner or says "you".
+ * question that names the owner, says "you", or asks about shared history.
  */
 export function detectTrigger(text: string, ctx: { ownerNames: string[]; terms: string[] }): TriggerKind | null {
   const t = text.trim();
@@ -79,7 +87,7 @@ export function detectTrigger(text: string, ctx: { ownerNames: string[]; terms: 
   if (t.includes("?")) {
     const asked = t.split(/(?<=[.!?])\s+/).filter((s) => s.includes("?")).join(" ").toLowerCase();
     const names = ctx.ownerNames.map((n) => n.trim().toLowerCase().split(/\s+/)[0]).filter(Boolean);
-    if (/\b(you|your|you're|you've|you'd)\b/.test(asked) || names.some((n) => new RegExp(`\\b${escape(n)}\\b`).test(asked))) {
+    if (/\b(you|your|you're|you've|you'd)\b/.test(asked) || SHARED.test(asked) || names.some((n) => new RegExp(`\\b${escape(n)}\\b`).test(asked))) {
       return "question";
     }
   }
@@ -97,10 +105,36 @@ export function detectTrigger(text: string, ctx: { ownerNames: string[]; terms: 
 export function shouldCheck(
   state: { inFlight: boolean; lastAt: number | null; newLines: number },
   now: number,
-  reason: "interval" | TriggerKind,
-  limits: { intervalMs: number; minGapMs: number },
+  reason: CheckReason,
+  limits: { intervalMs: number; minGapMs: number; questionGapMs?: number },
 ): boolean {
-  if (state.inFlight || state.newLines === 0) return false;
+  if (state.inFlight) return false;
+  // A lull has no new lines by definition; lullDue decides when one counts.
+  if (reason !== "lull" && state.newLines === 0) return false;
   const since = state.lastAt === null ? Infinity : now - state.lastAt;
-  return reason === "interval" ? since >= limits.intervalMs : since >= limits.minGapMs;
+  if (reason === "interval") return since >= limits.intervalMs;
+  // A question to answer from history shouldn't wait out the full gap.
+  if (reason === "question") return since >= (limits.questionGapMs ?? limits.minGapMs);
+  return since >= limits.minGapMs;
+}
+
+/**
+ * The conversation has gone quiet: no final line for lullMs, after real talk
+ * since the last lull check (so one quiet stretch asks once, not repeatedly).
+ */
+export function lullDue(
+  state: { lastLineAt: number | null; linesSinceLull: number },
+  now: number,
+  limits: { lullMs: number; minLines: number },
+): boolean {
+  if (state.lastLineAt === null || state.linesSinceLull < limits.minLines) return false;
+  return now - state.lastLineAt >= limits.lullMs;
+}
+
+/**
+ * Unprompted tips (interval, commitment, brief topic) are rationed: at most
+ * max cards in any rolling window. Questions and lulls are never rationed.
+ */
+export function withinBudget(cardTimes: number[], now: number, limits: { max: number; windowMs: number }): boolean {
+  return cardTimes.filter((t) => now - t < limits.windowMs).length < limits.max;
 }

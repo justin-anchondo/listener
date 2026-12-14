@@ -1,5 +1,6 @@
 import { liveTerms, runLiveCheck } from "@/lib/assist/assistant";
 import { AssistError } from "@/lib/assist/claude";
+import type { CheckReason } from "@/lib/assist/triggers";
 import { ASSIST_STATUS } from "@/lib/assist/errors";
 import { requireSession } from "@/lib/auth/session";
 import { loadConfig } from "@/lib/config";
@@ -13,7 +14,7 @@ export const maxDuration = 30;
 
 type Ctx = { params: Promise<{ clientId: string; meetingId: string }> };
 
-const REASONS = new Set(["interval", "question", "commitment", "brief_topic"]);
+const REASONS = new Set<string>(["interval", "question", "commitment", "brief_topic", "lull"] satisfies CheckReason[]);
 
 /** Topic words the phone listens for, from the brief's open questions and the meeting type. */
 export async function GET(_request: Request, ctx: Ctx) {
@@ -32,7 +33,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const config = loadConfig();
     const body = await readJson(request);
     if (typeof body.reason !== "string" || !REASONS.has(body.reason)) throw new LimitError("reason");
-    const reason = body.reason as "interval" | "question" | "commitment" | "brief_topic";
+    const reason = body.reason as CheckReason;
     const window = cleanLiveWindow(body.lines, config.storage.max_segments_per_post, config.storage.max_segment_chars, config.assist.live_max_window_chars);
     const started = Date.now();
     try {
