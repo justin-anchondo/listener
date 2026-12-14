@@ -4,7 +4,7 @@ Revised 2026-12-14 (section 6.7: client portal link, approved by the owner)
 
 ## Mission
 
-Listener is a private, always on scribe for one person's virtual meetings. It listens through an iPhone docked next to the desk speaker, transcribes live, suggests talking points during the call, recalls what was said in past meetings with the same client, and, after the call, produces feedback, a summary, and tracked action items.
+Listener is a private, always on scribe for one person's virtual meetings. It listens through an iPhone docked next to the desk speaker (or, when the phone isn't suitable, the computer's own microphone in a browser), transcribes live, suggests talking points during the call, recalls what was said in past meetings with the same client, and, after the call, produces feedback, a summary, and tracked action items.
 
 Every meeting belongs to exactly one client and one project, chosen before or during the call. Each client's data is a fully separate data set.
 
@@ -15,13 +15,13 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 ### In scope
 
 - One user (the owner). No teams or sharing.
-- Audio comes only from the iPhone microphone. The phone sits docked next to the computer speaker, so it hears both sides of a virtual call.
+- Audio comes only from a device microphone. Normally that is the iPhone, docked next to the computer speaker so it hears both sides of a virtual call. The owner can instead record from the computer's microphone in a signed in browser (section 3.6), for example to keep incoming phone calls from interrupting the recording.
 - An iPhone web app for capture and live help, and the same app in any browser for review and the dashboard. Nothing is installed on computers the owner does not manage.
 
 ### Out of scope
 
 - Meeting bots, calendar bots, or anything that joins a call as a participant.
-- Capturing system audio from a computer.
+- Capturing system or tab audio from a computer (screen or tab sharing, loopback devices). Computer capture uses the microphone only.
 - Recording cellular calls.
 - Storing audio.
 - Multi user accounts, or exports to third parties. The owner's own client portal may read linked clients' meetings (section 6.7).
@@ -48,13 +48,13 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 
 ### 3.2 Audio path
 
-- The phone captures microphone audio and streams it directly to the transcription vendor over an encrypted WebSocket, using a short lived token issued by the Listener server.
+- The recording device (the phone, or a computer in microphone mode, section 3.6) captures microphone audio and streams it directly to the transcription vendor over an encrypted WebSocket, using a short lived token issued by the Listener server.
 - Audio never passes through or is stored by the Listener server.
 - The transcription vendor's model improvement or training program is opted out on every request.
 
 ### 3.3 Live transcript
 
-- Interim and final results stream back to the phone with speaker labels.
+- Interim and final results stream back to the recording device with speaker labels.
 - Final segments are sent to the server as text, encrypted, and stored with an expiry (section 5).
 - Target latency from speech to a visible final segment: under 1.5 seconds on a normal connection.
 - The screen stays awake while recording. The app shows an obvious recording indicator and elapsed time.
@@ -62,7 +62,8 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 ### 3.4 Resilience
 
 - If the WebSocket drops, the app reconnects automatically with a new token and marks the gap in the transcript.
-- If the microphone stops delivering audio (for example after an iOS interruption), the app detects silence at the stream level within the configured window, alerts the owner on screen, and offers one tap to resume.
+- If the microphone stops delivering audio (for example after an iOS interruption such as a phone call), the app detects it at the stream level within `capture.stall_alert_seconds`, shows an on screen alert, and marks the gap in the transcript.
+- The app then tries to resume on its own: at once when the page becomes visible again or the audio session comes back, and otherwise on the `capture.auto_resume_backoff_ms` schedule, up to `capture.auto_resume_max_attempts` attempts, each abandoned after `capture.auto_resume_timeout_ms`. Attempts only count while the page is visible. If they are used up, the alert offers one tap to resume. Audio during the interruption is lost and cannot be recovered.
 - Transcript segments not yet sent to the server are buffered in memory only and flushed on reconnect. They are not written to local storage.
 
 ### 3.5 Speakers
@@ -70,6 +71,16 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 - The vendor's diarization labels speakers as Speaker 0, Speaker 1, and so on.
 - After the meeting, the owner can map labels to names. "Me" is a reserved label for the owner, used by the feedback step.
 - Speaker labels are per meeting only. Listener never creates, stores, or requests voiceprints or any other biometric identifier, and never recognizes speakers across meetings by voice. Name mapping is manual.
+
+### 3.6 Computer microphone mode
+
+- A signed in computer browser can record a meeting itself, using the computer's microphone, instead of the phone. This avoids phone call interruptions and the need to dock the phone.
+- It works only when the call plays through the computer's speakers, so the microphone hears both sides. With headphones it hears only the owner; the capture screen says so before recording starts.
+- The audio path, token, transcript handling, encryption, retention, and client scoping are the same as on the phone (sections 3.2 to 3.4, 5, 6). Audio goes only to the transcription vendor and is never stored. Only short lived transcription tokens reach the browser.
+- The browser's echo cancellation stays off in this mode, or it may remove the other side of the call. Other mic processing follows `capture` in config.
+- Only one device records a meeting at a time. A phone or second browser can follow it through the live view (4.5).
+- Microphone only: no screen, tab, or system audio capture (section 1). Nothing is installed on the computer; it is the same web app.
+- Some managed computers block microphone access for websites. The app shows the browser's error and suggests the phone instead.
 
 ## 4. Assistance
 
@@ -89,8 +100,8 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 
 ### 4.5 Second screen (desktop live view)
 
-- The phone stays the only microphone. A signed in desktop browser can follow a meeting while it records: transcript, live tips, and Ask, side by side.
-- The desktop reads only what the phone already saves (transcript segments and live cards) through the same client scoped routes, polling on `assist.follow_poll_seconds`. Live tips on or off is stored on the meeting, so either screen can switch it; the phone runs the checks.
+- When the phone records, a signed in desktop browser can follow the meeting: transcript, live tips, and Ask, side by side. (A computer can also be the recording device itself, section 3.6; then the phone, or another browser, can follow instead.)
+- The desktop reads only what the phone already saves (transcript segments and live cards) through the same client scoped routes, polling on `assist.follow_poll_seconds`. Live tips on or off is stored on the meeting, so either screen can switch it; the recording device runs the checks.
 - Finding the running meeting uses the recent meetings view (client and project names and times only).
 - Desktop alerts for new tips are off by default and opt in per browser; the owner is told they can appear on a shared screen.
 - Desktop sign in uses the owner's existing passkey through the browser's "use a phone" option, or, where Bluetooth is blocked, approval from the signed in phone (6.1).
@@ -175,7 +186,7 @@ Rules:
 ### 6.4 Vendors and keys
 
 - Approved data processors: transcription vendor, model provider, database host, web host, Claude through the owner approved connector (section 6.6), and the owner's client portal and its hosts (section 6.7). Nothing else receives client data.
-- Vendor keys stay on the server. The phone gets short lived tokens scoped to transcription only.
+- Vendor keys stay on the server. The recording device (phone or computer browser) gets short lived tokens scoped to transcription only.
 - Before production use, the owner confirms each vendor's current data retention and training terms. Opt outs are applied where offered.
 
 ### 6.6 Claude connector (read only)

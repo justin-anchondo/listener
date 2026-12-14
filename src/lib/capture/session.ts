@@ -7,9 +7,12 @@ import { Downsampler, rms } from "@/lib/audio/downsampler";
 import { buildListenUrl, listenProtocols } from "@/lib/stt/listen-url";
 import { parseResult } from "@/lib/stt/results";
 import { CaptureError, micErrorCode, tokenErrorCode } from "@/lib/capture/errors";
-import { isStalled, median, reconnectDelayMs, transcriptLagMs } from "@/lib/stt/timing";
+import { autoResumeStep, isStalled, median, reconnectDelayMs, transcriptLagMs } from "@/lib/stt/timing";
 
 export type CaptureStatus = "idle" | "starting" | "live" | "reconnecting" | "stalled" | "stopped" | "error";
+
+/** Detail sent with the "stalled" status: still retrying on its own, or waiting for a tap. */
+export type StallDetail = "auto" | "manual";
 
 export type TranscriptEntry =
   | { kind: "segment"; id: number; speaker: number | null; text: string; atSec: number; endSec: number }
@@ -61,6 +64,10 @@ export class CaptureSession {
   private lastFrameAtMs = 0;
   private stallTimer: ReturnType<typeof setInterval> | null = null;
   private stallStartedAtSec: number | null = null;
+  private autoResumeAttempt = 0;
+  private autoResumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoResuming = false;
+  private audioGen = 0; // bumps on every audio start or stop, so a slow restart can't overwrite a newer one
 
   private wakeLock: WakeLockSentinel | null = null;
   private wakeLockState: Diagnostics["wakeLock"] = "off";
@@ -92,14 +99,9 @@ export class CaptureSession {
   /** User tapped Resume after an interruption. Must run inside a user gesture on iOS. */
   async resume(): Promise<void> {
     this.stopping = false;
+    this.clearAutoResume();
     try {
-      const track = this.stream?.getAudioTracks()[0];
-      if (!track || track.readyState === "ended" || !this.ctx) {
-        this.stopAudio();
-        await this.startAudio();
-      } else {
-        await this.ctx.resume();
-      }
+      await this.recoverAudio();
       this.lastFrameAtMs = performance.now();
       // Re-arm anything a failed start tore down.
       if (!this.stallTimer) this.stallTimer = setInterval(this.checkStall, 1000);
@@ -118,6 +120,7 @@ export class CaptureSession {
   stop(): void {
     this.stopping = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.clearAutoResume();
     const ws = this.ws;
     if (ws && ws.readyState === WebSocket.OPEN) {
       this.flush(true);
@@ -147,17 +150,22 @@ export class CaptureSession {
     const { capture } = this.settings;
     // iOS only lets audio start inside the tap that triggered it, so the
     // context is created and resumed before the first await.
+    const gen = ++this.audioGen;
     let ctx: AudioContext;
     try {
       ctx = new AudioContext();
     } catch {
       throw new CaptureError("audio_engine");
     }
-    this.ctx = ctx;
     const resumed = ctx.resume();
+    let stream: MediaStream | null = null;
+    const discard = () => {
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx.close().catch(() => undefined);
+    };
 
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: capture.echo_cancellation,
@@ -166,30 +174,55 @@ export class CaptureSession {
         },
       });
     } catch (err) {
+      discard();
       throw new CaptureError(micErrorCode(err));
     }
 
+    let worklet: AudioWorkletNode;
     try {
       await ctx.audioWorklet.addModule("/pcm-worklet.js");
-      const source = ctx.createMediaStreamSource(this.stream);
-      const worklet = new AudioWorkletNode(ctx, "pcm-capture");
+      const source = ctx.createMediaStreamSource(stream);
+      worklet = new AudioWorkletNode(ctx, "pcm-capture");
       const mute = ctx.createGain();
       mute.gain.value = 0; // keeps the graph pulling audio without playing it back
       source.connect(worklet).connect(mute).connect(ctx.destination);
-      this.worklet = worklet;
-      this.downsampler = new Downsampler(ctx.sampleRate, capture.sample_rate_hz);
-      worklet.port.onmessage = (e: MessageEvent<Float32Array>) => this.onFrame(e.data);
-      ctx.onstatechange = () => this.emitDiagnostics();
       await resumed;
       if (ctx.state !== "running") await ctx.resume();
     } catch {
+      discard();
       throw new CaptureError("audio_engine");
     }
+    if (gen !== this.audioGen) {
+      // A newer start (or a stop) happened while this one waited.
+      discard();
+      return;
+    }
+    this.ctx = ctx;
+    this.stream = stream;
+    this.worklet = worklet;
+    this.downsampler = new Downsampler(ctx.sampleRate, capture.sample_rate_hz);
+    worklet.port.onmessage = (e: MessageEvent<Float32Array>) => this.onFrame(e.data);
+    ctx.onstatechange = this.onAudioState;
+    stream.getAudioTracks()[0]?.addEventListener("unmute", this.onAudioState);
     this.lastFrameAtMs = performance.now();
     this.emitDiagnostics();
   }
 
+  /** Gets frames flowing again: resume the context, or restart the mic if iOS ended the track. */
+  private async recoverAudio(): Promise<void> {
+    const track = this.stream?.getAudioTracks()[0];
+    if (!track || track.readyState === "ended" || !this.ctx || this.ctx.state === "closed") {
+      this.stopAudio();
+      await this.startAudio();
+    } else {
+      await this.ctx.resume();
+    }
+  }
+
   private stopAudio(): void {
+    this.audioGen += 1;
+    if (this.ctx) this.ctx.onstatechange = null;
+    this.stream?.getAudioTracks()[0]?.removeEventListener("unmute", this.onAudioState);
     if (this.worklet) this.worklet.port.onmessage = null;
     this.worklet?.disconnect();
     this.worklet = null;
@@ -237,13 +270,82 @@ export class CaptureSession {
     const stalled = isStalled(this.lastFrameAtMs, performance.now(), this.settings.capture.stall_alert_seconds);
     if (stalled && this.status !== "stalled") {
       this.stallStartedAtSec = this.nowSec();
-      this.setStatus("stalled");
+      this.autoResumeAttempt = 0;
+      this.setStatus("stalled", this.settings.capture.auto_resume_max_attempts > 0 ? "auto" : "manual");
+      this.scheduleAutoResume();
     } else if (!stalled && this.status === "stalled") {
+      this.clearAutoResume();
       this.markGap(this.stallStartedAtSec, "stall");
       this.stallStartedAtSec = null;
       this.setStatus(this.ws?.readyState === WebSocket.OPEN ? "live" : "reconnecting");
     }
     this.emitDiagnostics();
+  };
+
+  // ---- automatic resume ----
+
+  private scheduleAutoResume(): void {
+    if (this.autoResumeTimer || this.autoResuming) return;
+    const { capture } = this.settings;
+    const delay = reconnectDelayMs(this.autoResumeAttempt, capture.auto_resume_max_attempts, capture.auto_resume_backoff_ms);
+    if (delay === null) return;
+    this.autoResumeTimer = setTimeout(() => {
+      this.autoResumeTimer = null;
+      void this.tryAutoResume();
+    }, delay);
+  }
+
+  private clearAutoResume(): void {
+    if (this.autoResumeTimer) clearTimeout(this.autoResumeTimer);
+    this.autoResumeTimer = null;
+  }
+
+  private async tryAutoResume(): Promise<void> {
+    if (this.autoResuming) return;
+    const { capture } = this.settings;
+    const step = autoResumeStep({
+      stalled: this.status === "stalled",
+      stopping: this.stopping,
+      visible: document.visibilityState === "visible",
+      attempt: this.autoResumeAttempt,
+      maxAttempts: capture.auto_resume_max_attempts,
+    });
+    if (step === "skip" || step === "wait_visible") return; // onVisibility tries again when the page is back
+    if (step === "give_up") {
+      this.setStatus("stalled", "manual");
+      return;
+    }
+    this.autoResumeAttempt += 1;
+    this.autoResuming = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), capture.auto_resume_timeout_ms);
+      });
+      const attempt = this.recoverAudio();
+      attempt.catch(() => undefined); // may settle after the timeout
+      await Promise.race([attempt, timeout]);
+    } catch {
+      // Not back yet. The next tick tries again, or the owner taps Resume.
+    } finally {
+      clearTimeout(timer);
+      this.autoResuming = false;
+    }
+    if (this.status !== "stalled" || this.stopping) return;
+    if (this.autoResumeAttempt >= capture.auto_resume_max_attempts) {
+      this.setStatus("stalled", "manual");
+      return;
+    }
+    this.scheduleAutoResume();
+  }
+
+  /** The audio context or mic track changed state: if we're stalled, try to resume now. */
+  private onAudioState = (): void => {
+    this.emitDiagnostics();
+    if (this.status === "stalled" && !this.stopping) {
+      this.clearAutoResume();
+      void this.tryAutoResume();
+    }
   };
 
   // ---- socket ----
@@ -370,14 +472,19 @@ export class CaptureSession {
   }
 
   private onVisibility = (): void => {
-    if (document.visibilityState === "visible" && !this.stopping && this.wakeLockState !== "on") {
-      void this.acquireWakeLock().then(() => this.emitDiagnostics());
+    if (document.visibilityState !== "visible" || this.stopping) return;
+    if (this.wakeLockState !== "on") void this.acquireWakeLock().then(() => this.emitDiagnostics());
+    // Back from a phone call or another app: try the mic right away.
+    if (this.status === "stalled") {
+      this.clearAutoResume();
+      void this.tryAutoResume();
     }
   };
 
   // ---- shared ----
 
   private teardown(): void {
+    this.clearAutoResume();
     if (this.stallTimer) clearInterval(this.stallTimer);
     this.stallTimer = null;
     document.removeEventListener("visibilitychange", this.onVisibility);

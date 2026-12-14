@@ -48,6 +48,9 @@ const configSchema = z.object({
     silence_snooze_seconds: z.number().positive(),
     reconnect_max_attempts: z.number().int().nonnegative(),
     reconnect_backoff_ms: z.array(z.number().int().nonnegative()).min(1),
+    auto_resume_max_attempts: z.number().int().nonnegative(),
+    auto_resume_backoff_ms: z.array(z.number().int().nonnegative()).min(1),
+    auto_resume_timeout_ms: z.number().int().positive(),
   }),
   stt: z.object({
     vendor: z.literal("deepgram"),
