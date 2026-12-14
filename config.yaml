@@ -116,11 +116,11 @@ connector:                          # SPEC 6.6: read-only access for Claude, app
   max_meetings_per_list: 100
   filler_words: [um, uh, like, you know, basically, actually, sort of, kind of, i mean, right]
 
-portal:                             # SPEC 6.7: send meetings to the owner's client portal
-  enabled: true                     # also needs PORTAL_INGEST_URL and LISTENER_PORTAL_SECRET
-  request_timeout_seconds: 15
-  items_per_request: 25             # past meetings go in batches of this many items
-  max_past_meetings: 500            # "send past meetings" sends at most this many, newest first
+portal:                             # SPEC 6.7: the client portal reads linked clients' meetings
+  enabled: true                     # also needs LISTENER_PORTAL_SECRET
+  request_max_age_seconds: 300      # signed portal requests older than this are refused
+  max_range_days: 400               # longest date range one request may ask for
+  max_meetings: 1000                # most meetings one request returns, newest first
 
 owner:
   names: ["Justin"]                 # how others refer to me; items owned by these count as "mine"

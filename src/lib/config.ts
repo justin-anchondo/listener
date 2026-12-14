@@ -116,9 +116,9 @@ const configSchema = z.object({
   }),
   portal: z.object({
     enabled: z.boolean(),
-    request_timeout_seconds: z.number().positive().max(60),
-    items_per_request: z.number().int().min(1).max(100),
-    max_past_meetings: z.number().int().positive(),
+    request_max_age_seconds: z.number().int().min(30).max(900),
+    max_range_days: z.number().int().min(1).max(800),
+    max_meetings: z.number().int().min(1).max(5000),
   }),
   owner: z.object({ names: z.array(z.string()) }),
   tags: z.array(z.string()),

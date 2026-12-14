@@ -5,15 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createClient, createProject } from "@/lib/db/directory";
 import { endMeeting, saveSegments, startMeeting } from "@/lib/db/meetings";
 import { setDbForTests } from "@/lib/db/pool";
-import {
-  getPortalLink, loadMeetingForPortal, loadPastMeetingsForPortal, markPortalSent, portalSentAt, setPortalLink, shareableItems,
-} from "@/lib/db/portal";
+import { SlugTakenError, findClientByPortalSlug, getPortalLink, loadMeetingsForPortal, setPortalLink } from "@/lib/db/portal";
 import { saveGeneratedSummary } from "@/lib/db/summaries";
 
 const appUrl = process.env.TEST_DATABASE_URL;
 const adminUrl = process.env.TEST_DATABASE_ADMIN_URL;
 
-describe.skipIf(!(appUrl && adminUrl))("client portal link and sends", () => {
+describe.skipIf(!(appUrl && adminUrl))("client portal link and reads", () => {
   let app: postgres.Sql;
   let admin: postgres.Sql;
 
@@ -41,20 +39,28 @@ describe.skipIf(!(appUrl && adminUrl))("client portal link and sends", () => {
     return { c, p, m };
   }
 
-  it("stores the slug encrypted, and unlinking turns automatic sending off", async () => {
+  const from = new Date("2000-01-01T00:00:00Z");
+  const to = new Date("2100-01-01T00:00:00Z");
+
+  it("stores the slug encrypted, finds the client by it, and audits link changes", async () => {
     const { c } = await endedMeeting("Acme");
-    expect(await getPortalLink(c)).toEqual({ slug: null, auto: false });
-    // Automatic sending can't be on for an unlinked client.
-    expect(await setPortalLink(c, { auto: true })).toEqual({ slug: null, auto: false });
-    expect(await setPortalLink(c, { slug: "acme-corp", auto: true })).toEqual({ slug: "acme-corp", auto: true });
+    const other = await endedMeeting("Bravo");
+    expect(await getPortalLink(c)).toEqual({ slug: null });
+    expect(await findClientByPortalSlug("acme-corp")).toBeNull();
+    expect(await setPortalLink(c, "acme-corp")).toEqual({ slug: "acme-corp" });
     const raw = JSON.stringify(await admin`select portal_slug_enc from clients`);
     expect(raw).not.toContain("acme-corp");
-    expect(await setPortalLink(c, { slug: null })).toEqual({ slug: null, auto: false });
+    expect(await findClientByPortalSlug("acme-corp")).toBe(c);
+    // One portal client reads one Listener client.
+    await expect(setPortalLink(other.c, "acme-corp")).rejects.toBeInstanceOf(SlugTakenError);
+    expect(await setPortalLink(c, "acme-corp")).toEqual({ slug: "acme-corp" });
+    expect(await setPortalLink(c, null)).toEqual({ slug: null });
+    expect(await findClientByPortalSlug("acme-corp")).toBeNull();
     const events = (await admin`select event from audit_log where event like 'portal.%' order by id`).map((r) => r.event);
-    expect(events).toEqual(["portal.linked", "portal.unlinked"]);
+    expect(events).toEqual(["portal.linked", "portal.linked", "portal.unlinked"]);
   });
 
-  it("loads only the shareable summary fields, for one client's ended meetings", async () => {
+  it("reads only the shareable summary fields, for one client's ended meetings in range", async () => {
     const a = await endedMeeting("Acme");
     const b = await endedMeeting("Bravo");
     await saveGeneratedSummary(a.c, a.m, "test", {
@@ -62,28 +68,22 @@ describe.skipIf(!(appUrl && adminUrl))("client portal link and sends", () => {
       key_quotes: [{ quote: "SECRET_QUOTE", speaker: "S1", at_ms: 0 }],
       feedback: { went_well: ["SECRET_FEEDBACK"], suggestions: [], not_covered: [], commitments_by_me: [], open_questions: [] },
       free_tags: [], participants: ["SECRET_PERSON"], others_commitments: ["SECRET_OTHERS"],
-    }, [], [{ title: "Send sample", owner: "Me", dueDate: "2026-12-11", sourceQuote: "SECRET_SOURCE", sourceMs: 0 }]);
-    await startMeeting(a.c, a.p, "general"); // still running: never sent
+    }, [], [{ title: "SECRET_ITEM", owner: "Me", dueDate: "2026-12-11", sourceQuote: "SECRET_SOURCE", sourceMs: 0 }]);
+    await startMeeting(a.c, a.p, "general"); // still running: never read
 
-    const m = await loadMeetingForPortal(a.c, a.m);
-    expect(m).toMatchObject({ id: a.m, typeName: "Status update", projectName: "Acme project", summary: { title: "Pay rules", decisions: ["d"] } });
-    expect(JSON.stringify(m)).not.toMatch(/SECRET_/);
-    const items = await shareableItems(a.c, a.m);
-    expect(items).toEqual([{ id: expect.any(String), title: "Send sample", owner: "Me", dueDate: "2026-12-11" }]);
-    expect(JSON.stringify(items)).not.toMatch(/SECRET_/);
+    const list = await loadMeetingsForPortal(a.c, from, to, 50);
+    expect(list.map((x) => x.id)).toEqual([a.m]);
+    expect(list[0]).toMatchObject({ id: a.m, typeName: "Status update", projectName: "Acme project", summary: { title: "Pay rules", decisions: ["d"] } });
+    expect(JSON.stringify(list)).not.toMatch(/SECRET_/);
+    expect(list.some((x) => x.id === b.m)).toBe(false);
 
-    const past = await loadPastMeetingsForPortal(a.c, 50);
-    expect(past.map((x) => x.id)).toEqual([a.m]);
-    // Client A's scope can't load client B's meeting.
-    await expect(loadMeetingForPortal(a.c, b.m)).rejects.toThrow(/not found/);
-  });
+    // Outside the range: nothing.
+    expect(await loadMeetingsForPortal(a.c, new Date("2000-01-01T00:00:00Z"), new Date("2000-02-01T00:00:00Z"), 50)).toEqual([]);
 
-  it("records sends with a count and no content", async () => {
-    const { c, m } = await endedMeeting("Acme");
-    expect(await portalSentAt(c, m)).toBeNull();
-    await markPortalSent(c, [m], 3, "portal.shared");
-    expect(await portalSentAt(c, m)).toBeInstanceOf(Date);
-    const [row] = await admin`select event, client_id, object_id, count from audit_log where event = 'portal.shared'`;
-    expect(row).toMatchObject({ event: "portal.shared", client_id: c, object_id: m, count: 3 });
+    const rows = await admin`select event, client_id, count from audit_log where event = 'portal.read' order by id`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { event: "portal.read", client_id: a.c, count: 1 },
+      { event: "portal.read", client_id: a.c, count: 0 },
+    ]);
   });
 });

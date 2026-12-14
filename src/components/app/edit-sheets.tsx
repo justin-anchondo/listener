@@ -136,23 +136,13 @@ export function ClientEditSheet({
   );
 }
 
-type PortalLink = { configured: boolean; slug: string | null; auto: boolean };
+type PortalLink = { configured: boolean; slug: string | null };
 
-const PORTAL_ERRORS: Record<string, string> = {
-  not_configured: "The server isn't set up to send to the portal (PORTAL_INGEST_URL and LISTENER_PORTAL_SECRET).",
-  not_linked: "Link a portal client first.",
-  unreachable: "Couldn't reach the portal. Try again shortly.",
-  rejected: "The portal refused the request. Check the shared secret on both sides.",
-  not_found: "The portal has no client with that link name.",
-  portal_error: "The portal had a problem. Try again shortly.",
-};
-
-/** Client portal link (SPEC 6.7): which portal client this is, automatic sending, and a one-time send of past meetings. */
+/** Client portal link (SPEC 6.7): which portal client may read this client's meeting times and summaries. */
 function PortalSection({ clientId }: { clientId: string }) {
   const [link, setLink] = useState<PortalLink | null>(null);
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
@@ -168,40 +158,33 @@ function PortalSection({ clientId }: { clientId: string }) {
     return () => { live = false; };
   }, [clientId]);
 
-  async function save(update: { slug?: string | null; auto?: boolean }) {
+  async function save(next: string | null) {
     setBusy(true);
     setFailure(null);
-    setNote(null);
-    const res = await sendJson(`/api/clients/${clientId}/portal`, "PUT", update);
+    const res = await sendJson(`/api/clients/${clientId}/portal`, "PUT", { slug: next });
     setBusy(false);
-    if (!res.ok) return setFailure(res.status === 400 ? "Use 3 to 60 lowercase letters, numbers, or dashes." : "Couldn't save the portal link.");
+    if (!res.ok) {
+      return setFailure(
+        res.status === 400 ? "Use 3 to 60 lowercase letters, numbers, or dashes."
+          : res.status === 409 ? "Another client is already linked to that portal client."
+            : "Couldn't save the portal link.",
+      );
+    }
     const l = (await res.json()) as PortalLink;
     setLink(l);
     setSlug(l.slug ?? "");
   }
 
-  async function sendPast() {
-    setBusy(true);
-    setFailure(null);
-    setNote(null);
-    const res = await sendJson(`/api/clients/${clientId}/portal/past`, "POST", {});
-    setBusy(false);
-    const body = (await res.json().catch(() => ({}))) as { meetings?: number; items?: number; error?: string };
-    if (!res.ok) return setFailure(PORTAL_ERRORS[body.error ?? ""] ?? "Couldn't send past meetings.");
-    setNote(body.meetings ? `Sent ${body.meetings} meeting${body.meetings === 1 ? "" : "s"} to the portal's backstage.` : "No ended meetings to send.");
-  }
-
   if (!link) return null;
   const typed = slug.trim().toLowerCase();
   return (
-    <section className="flex flex-col gap-3 border-t pt-4" aria-label="Client portal">
+    <section className="flex flex-col gap-2 border-t pt-4" aria-label="Client portal">
       <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Client portal</h3>
-      {!link.configured && <p className="text-[13px] text-muted-foreground">{PORTAL_ERRORS.not_configured}</p>}
       <form
         className="flex flex-col gap-1.5"
         onSubmit={(e) => {
           e.preventDefault();
-          void save({ slug: typed || null });
+          void save(typed || null);
         }}
       >
         <label className="flex flex-col gap-1.5">
@@ -213,23 +196,13 @@ function PortalSection({ clientId }: { clientId: string }) {
             </button>
           </div>
         </label>
-        <span className="text-[12px] text-muted-foreground">Only meeting times, summaries, decisions, and the action items you pick are sent. Never transcripts, quotes, or feedback.</span>
       </form>
-      {link.slug && (
-        <>
-          <label className="flex min-h-11 items-center justify-between gap-3 text-[15px]">
-            <span>
-              Send each meeting automatically
-              <span className="block text-[12px] text-muted-foreground">Hours and summary go to the portal&apos;s backstage after the summary is ready. Only you see them there until you share.</span>
-            </span>
-            <input type="checkbox" className="size-5 shrink-0 accent-[var(--primary)]" checked={link.auto} disabled={busy} onChange={(e) => void save({ auto: e.target.checked })} />
-          </label>
-          <button type="button" disabled={busy || !link.configured} onClick={() => void sendPast()} className="min-h-11 self-start text-[15px] text-link disabled:opacity-40">
-            {busy ? "Working…" : "Send past meetings"}
-          </button>
-        </>
-      )}
-      {note && <p className="text-[13px] text-muted-foreground" role="status">{note}</p>}
+      <p className="text-[12px] text-muted-foreground">
+        {link.slug
+          ? "Linked. The portal reads this client's meeting times, titles, and summaries for hours and weekly reports. Never transcripts, quotes, feedback, or action items."
+          : "Link to let your client portal read this client's meeting times and summaries. Nothing is sent until you do."}
+      </p>
+      {!link.configured && <p className="text-[12px] text-muted-foreground">The server also needs LISTENER_PORTAL_SECRET before the portal can read anything.</p>}
       {failure && <p className="text-sm text-destructive" role="alert">{failure}</p>}
     </section>
   );

@@ -1,39 +1,36 @@
 import { requireSession } from "@/lib/auth/session";
 import { loadConfig } from "@/lib/config";
-import { getPortalLink, setPortalLink } from "@/lib/db/portal";
+import { SlugTakenError, getPortalLink, setPortalLink } from "@/lib/db/portal";
 import { handle, json, readJson } from "@/lib/http";
-import { LimitError } from "@/lib/policy/limits";
-import { cleanPortalSlug } from "@/lib/policy/portal";
+import { cleanPortalSlug, portalSecretOk } from "@/lib/policy/portal";
 import { assertClientScope } from "@/lib/policy/scope";
-import { portalConfigured } from "@/lib/portal/share";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ clientId: string }> };
 
-/** This client's portal link (SPEC 6.7), and whether sending is set up on the server. */
+const configured = () => loadConfig().portal.enabled && portalSecretOk(process.env.LISTENER_PORTAL_SECRET);
+
+/** Which portal client may read this client's meetings (SPEC 6.7), and whether the server is set up for it. */
 export async function GET(_request: Request, ctx: Ctx) {
   return handle("portal.get", async () => {
     await requireSession();
     const clientId = assertClientScope((await ctx.params).clientId);
-    const link = await getPortalLink(clientId);
-    return json({ configured: portalConfigured(loadConfig()), ...link });
+    return json({ configured: configured(), ...(await getPortalLink(clientId)) });
   });
 }
 
-/** Links or unlinks the client, and turns automatic sending on or off. */
+/** Links or (with slug null) unlinks the client. */
 export async function PUT(request: Request, ctx: Ctx) {
   return handle("portal.set", async () => {
     await requireSession();
     const clientId = assertClientScope((await ctx.params).clientId);
-    const body = await readJson(request);
-    const update: { slug?: string | null; auto?: boolean } = {};
-    if ("slug" in body) update.slug = cleanPortalSlug(body.slug);
-    if ("auto" in body) {
-      if (typeof body.auto !== "boolean") throw new LimitError("auto");
-      update.auto = body.auto;
+    const slug = cleanPortalSlug((await readJson(request)).slug);
+    try {
+      return json({ configured: configured(), ...(await setPortalLink(clientId, slug)) });
+    } catch (err) {
+      if (err instanceof SlugTakenError) return json({ error: "taken" }, 409);
+      throw err;
     }
-    const link = await setPortalLink(clientId, update);
-    return json({ configured: portalConfigured(loadConfig()), ...link });
   });
 }

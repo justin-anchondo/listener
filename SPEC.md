@@ -1,6 +1,6 @@
 # Listener: Private Meeting Scribe (Spec)
 
-Revised 2026-12-14 (section 6.7: client portal bridge, approved by the owner)
+Revised 2026-12-14 (section 6.7: client portal link, approved by the owner)
 
 ## Mission
 
@@ -24,7 +24,7 @@ Confidentiality outranks convenience. When a feature and the security rules in s
 - Capturing system audio from a computer.
 - Recording cellular calls.
 - Storing audio.
-- Multi user accounts, or exports to third parties other than the owner's own client portal (section 6.7).
+- Multi user accounts, or exports to third parties. The owner's own client portal may read linked clients' meetings (section 6.7).
 
 ## 2. Concepts
 
@@ -188,19 +188,15 @@ Rules:
 - Every tool call is written to the audit log with the tool name, client id, and meeting id only. The owner sees connected tools at `/connections` and can disconnect any of them; tokens stop working on the next call.
 - Data read by Claude follows Claude's own retention and training settings for the owner's account, which differ from the API terms in section 6.4. Setting `connector.enabled: false` turns every connector endpoint off.
 
-### 6.7 Client portal bridge
+### 6.7 Client portal link
 
-The owner runs a separate client portal (its own app, database, and host) where each client sees the workstreams, updates, and reports the owner chooses to publish, and where the owner keeps consulting hours. Listener can send meeting data to it. Approved by the owner on 2026-12-14.
+The owner runs a separate client portal (its own app, database, and host) where each client sees the workstreams, updates, and reports the owner chooses to publish, and where the owner keeps consulting hours. The portal reads meeting data from Listener live; nothing is copied or sent on a schedule. Approved by the owner on 2026-12-14.
 
-- Off until the owner links a Listener client to a portal client (the portal's client slug, stored encrypted with that client's key). Unlinked clients never send anything. Setting `portal.enabled: false`, or leaving `PORTAL_INGEST_URL` or `LISTENER_PORTAL_SECRET` unset, turns every send off.
-- What may leave is fixed in `src/lib/policy/portal.ts`: for a meeting, its id, start and end time, meeting type name, project name, and title; its summary as purpose, summary, main points, and decisions; and action items the owner picks (title, owner, due date). Transcripts, key quotes, feedback and talk stats, pinned tips, speaker names, briefs, and other people's commitments never leave.
-- Three ways to send, all for one client at a time:
-  1. **Automatic** (per client, off by default): after each summary is generated, the meeting's times, type, title, and summary go to the portal's backstage, which only the owner can read. Used for hours and weekly reports.
-  2. **Share** from a meeting: the owner picks the summary, decisions, and action items, and whether the client can see them or only the owner (backstage).
-  3. **Send past meetings** from the client page: every ended meeting's times, type, title, and summary, to the backstage.
-- Requests go server to server over HTTPS, signed with HMAC-SHA256 using `LISTENER_PORTAL_SECRET` and a timestamp the portal accepts for 5 minutes. Each item has a stable reference, so sending again updates rather than duplicates.
-- Every send is written to the audit log with the client id, meeting id, and item count only. The meeting records when it was last sent.
-- Once received, data follows the portal's own security model: the owner sees everything; a client's members see only that client's items marked visible to them.
+- Off until the owner links a Listener client to a portal client (the portal's client slug, stored encrypted with that client's key). One portal client links to one Listener client. The portal gets nothing for an unlinked client. Setting `portal.enabled: false`, or leaving `LISTENER_PORTAL_SECRET` unset, turns every read off.
+- The portal reads `GET /api/portal/feed?slug&from&to`: a linked client's ended meetings that started in the range (at most `portal.max_range_days` long, `portal.max_meetings` meetings). There is no session; each request is signed server to server with HMAC-SHA256 over its timestamp, method, path, and query using `LISTENER_PORTAL_SECRET`, and refused when older than `portal.request_max_age_seconds`. The endpoint only reads.
+- What it returns is fixed in `src/lib/policy/portal.ts`: for each meeting, its id, start and end time, meeting type name, project name, and title; its summary as purpose, summary, main points, and decisions. Transcripts, key quotes, feedback and talk stats, pinned tips, speaker names, briefs, action items, and other people's commitments never leave.
+- Every read is written to the audit log with the client id and meeting count only.
+- The portal uses the meetings for the owner's hours and weekly report drafts, in its backstage that only the owner can open. Client members see meeting details only in a report the owner publishes.
 
 ### 6.5 Logging
 
@@ -222,7 +218,7 @@ Not built until the spec is revised to include them in detail. Intended directio
 - Follow up notices ("you said you'd send the proposal by Friday").
 - A daily or weekly digest of open items across all clients.
 - Pre meeting briefing: open items, last summary, and brief for the project about to be discussed.
-- Any message that leaves the system goes to the owner only, except what the owner shares to a client's portal (section 6.7).
+- Any message that leaves the system goes to the owner only, except what the owner's client portal reads for linked clients (section 6.7).
 
 ## 9. Success Criteria for the First Usable Version
 
